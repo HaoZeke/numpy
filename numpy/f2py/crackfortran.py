@@ -708,6 +708,25 @@ def _simplifyargs(argsline):
     return ','.join(a)
 
 
+def _find_call_args(line, name):
+    masked = _quoted_string_re.sub(
+        lambda match: ' ' * len(match.group()), line)
+    match = re.search(
+        rf'(?<![\w$]){re.escape(name)}(?![\w$])\s*\(', masked, re.I)
+    if match is None:
+        return None
+    start = match.end() - 1
+    depth = 1
+    for index in range(start + 1, len(masked)):
+        if masked[index] == '(':
+            depth += 1
+        elif masked[index] == ')':
+            depth -= 1
+            if depth == 0:
+                return line[:match.start()], line[start + 1:index]
+    return None
+
+
 crackline_re_1 = re.compile(r'\s*(?P<result>\b[a-z]+\w*\b)\s*=.*', re.I)
 crackline_bind_1 = re.compile(r'\s*(?P<bind>\b[a-z]+\w*\b)\s*=.*', re.I)
 crackline_bindlang = re.compile(r'\s*bind\(\s*(?P<lang>[^,]+)\s*,\s*name\s*=\s*"(?P<lang_name>[^"]+)"\s*\)', re.I)
@@ -796,24 +815,27 @@ def crackline(line, reset=0):
         if 0 <= skipblocksuntil <= groupcounter:
             return
         if 'externals' in groupcache[groupcounter]:
-            for name in groupcache[groupcounter]['externals']:
+            matched_call = False
+            for name in list(groupcache[groupcounter]['externals']):
                 if name in invbadnames:
                     name = invbadnames[name]
                 if 'interfaced' in groupcache[groupcounter] and name in groupcache[groupcounter]['interfaced']:
                     continue
-                m1 = re.match(
-                    rf'(?P<before>[^"]*)\b{name}\b\s*@\(@(?P<args>[^@]*)@\)@.*\Z',
-                    markouterparen(line), re.I)
-                if m1:
-                    a = _simplifyargs(m1.group('args'))
-                    line = f'callfun {name}({a})'
-                    m = callfunpattern[0].match(line)
-                    if not m:
-                        outmess(
-                            f'crackline: could not resolve function call for line={repr(line)}.\n')
-                        return
-                    analyzeline(m, 'callfun', line)
+                call = _find_call_args(line, name)
+                if call is None:
+                    continue
+                raw = call[1].strip()
+                a = raw if '(' in raw or ')' in raw else _simplifyargs(raw)
+                callline = f'callfun {name}({a})'
+                m = callfunpattern[0].match(callline)
+                if not m:
+                    outmess(
+                        f'crackline: could not resolve function call for line={repr(callline)}.\n')
                     return
+                analyzeline(m, 'callfun', callline)
+                matched_call = True
+            if matched_call:
+                return
         if verbose > 1 or (verbose == 1 and currentfilename.lower().endswith('.pyf')):
             previous_context = None
             outmess(f'crackline:{groupcounter}: No pattern for line\n')
@@ -1193,6 +1215,9 @@ def analyzeline(m, case, line):
                 typespec, selector, attr, edecl = cracktypespec0(
                     t.group('this'), t.group('after'))
                 updatevars(typespec, selector, attr, edecl)
+
+        if case == 'callfun':
+            _bind_expr_actuals(groupcache[groupcounter])
 
         if case in ['call', 'callfun']:
             grouplist[groupcounter - 1].append(groupcache[groupcounter])
@@ -2309,7 +2334,7 @@ def analyzebody(block, args, tab=''):
 
 def buildimplicitrules(block):
     setmesstext(block)
-    implicitrules = defaultimplicitrules
+    implicitrules = dict(defaultimplicitrules)
     attrrules = {}
     if 'implicit' in block:
         if block['implicit'] is None:
@@ -3218,6 +3243,39 @@ def expr2name(a, block, args=[]):
     return a
 
 
+def _bind_expr_actuals(block):
+    renamed = []
+    for actual in block.get('args', []):
+        if '(' not in actual and ')' not in actual:
+            renamed.append(actual)
+            continue
+        saved = block['vars']
+        block['vars'] = {
+            key: dict(val) if isinstance(val, dict) else val
+            for key, val in saved.items()
+        }
+        dummy = expr2name(actual, block, renamed)
+        spec = block['vars'].get(dummy) or {}
+        if not spec.get('typespec'):
+            simple = _simplifyargs(actual)
+            block['vars'] = {
+                key: dict(val) if isinstance(val, dict) else val
+                for key, val in saved.items()
+            }
+            dummy = expr2name(simple, block, renamed)
+            spec = block['vars'].get(dummy) or {}
+            if not spec.get('typespec'):
+                spec = dict(defaultimplicitrules.get(dummy[0].lower(), {}))
+        block['vars'] = saved
+        if spec.get('typespec'):
+            saved[dummy] = {
+                key: val for key, val in spec.items()
+                if key not in ('dimension', 'intent', 'attrspec')
+            }
+        renamed.append(dummy)
+    block['args'] = renamed
+
+
 def analyzeargs(block):
     setmesstext(block)
     implicitrules, _ = buildimplicitrules(block)
@@ -3297,9 +3355,8 @@ def determineexprtype(expr, vars, rules={}):
             t = determineexprtype(m.group('name'), vars, rules)
             if t and 'attrspec' in t:
                 del t['attrspec']
-            if not t:
-                if rn[0] in rules:
-                    return _ensure_exprdict(rules[rn[0]])
+            if not t and rules and rn[0] in rules:
+                return _ensure_exprdict(rules[rn[0]])
     if expr[0] in '\'"':
         return {'typespec': 'character', 'charselector': {'*': '*'}}
     if not t:
