@@ -2538,7 +2538,7 @@ def _fold_expr(var, n, params):
         return False
     text = re.sub(r'\s+', '', raw).lower()
     parts = _FOLD_RE.findall(text)
-    if ''.join(parts) != text or '/' in text:
+    if ''.join(parts) != text:
         return False
     for t in parts:
         if t[:1].isalpha() and t != 'int':
