@@ -2523,6 +2523,43 @@ def _selected_real_kind_func(p, r=0, radix=0):
     return -1
 
 
+_FOLD_RE = re.compile(
+    r'\d*\.\d+(?:e[-+]?\d+)?|\d+\.(?:e[-+]?\d+)?'
+    r'|\d+(?:e[-+]?\d+)?|\*\*|[A-Za-z]\w*|[+\-*()]', re.I)
+
+
+def _fold_expr(var, n, params):
+    raw = var.get('=')
+    if not isinstance(raw, str):
+        return False
+    if var.get('typespec') not in ('integer', 'real'):
+        return False
+    if any(a[:9] == 'dimension' for a in var.get('attrspec', ())):
+        return False
+    text = re.sub(r'\s+', '', raw).lower()
+    parts = _FOLD_RE.findall(text)
+    if ''.join(parts) != text or '/' in text:
+        return False
+    for t in parts:
+        if t[:1].isalpha() and t != 'int':
+            if type(params.get(t)) not in (int, float):
+                return False
+    try:
+        got = eval(text, {'__builtins__': {'int': int}}, params)
+    except Exception:
+        return False
+    if isinstance(got, bool) or not isinstance(got, (int, float)):
+        return False
+    if got != got or abs(got) >= 2**63:
+        return False
+    if var.get('typespec') == 'integer' and isinstance(got, float):
+        got = int(got)
+    params[n] = got
+    if n.lower() != n:
+        params[n.lower()] = got
+    return True
+
+
 def get_parameters(vars, global_params={}):
     params = copy.copy(global_params)
     g_params = copy.copy(global_params)
@@ -2543,6 +2580,8 @@ def get_parameters(vars, global_params={}):
     for n in param_names:
         if '=' in vars[n]:
             v = vars[n]['=']
+            if _fold_expr(vars[n], n, params):
+                continue
             if islogical(vars[n]):
                 v = v.lower()
                 for repl in [

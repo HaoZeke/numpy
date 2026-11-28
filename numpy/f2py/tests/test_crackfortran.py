@@ -571,3 +571,98 @@ class TestLowerF2PYDirective(util.F2PyTest):
     def test_no_lower_fail(self):
         with pytest.raises(ValueError, match='aborting directly') as exc:
             self.module.utils.my_abort('aborting directly')
+
+
+_GH25424 = "\n".join([  # noqa: FLY002
+    "subroutine s(x, y, w, lo, e, a1, a8, rv, b, q, &",
+    "hi, hm, hr, hn, pw, cd, cx, u1, u2, u3, &",
+    "d72, dn72, d68, dp, dm, dh)",
+    "real, parameter :: big=1.0e2, xhalf=5/2",
+    "integer, parameter :: n=int(big), m=int(2.5*4)",
+    "integer, parameter :: nquot=5/xhalf, n25=2.5",
+    "integer, parameter :: n1=1_8, n8=(1+2)*1_8",
+    "integer, parameter :: kd=kind(1.0d0), ri=range(1)",
+    "integer, parameter :: nlen=2+3",
+    "integer, parameter, dimension(nlen) :: arr=nlen",
+    "real :: x(n), y(m), w(2*nquot), lo(0:n), e(n25)",
+    "real :: a1(n1), a8(n8), rv(ri), b(arr(1))",
+    "integer, parameter :: ni=1e309, nm=1e308*10",
+    "real, parameter :: rb=1.0e309, rn=1e309-1e309",
+    "real :: hi(ni), hm(nm), hr(rb), hn(rn)",
+    "real, parameter :: ex=68/2",
+    "integer, parameter :: np=3**ex",
+    "real :: pw(np)",
+    "character(len=1), parameter :: d=66, c=65",
+    "integer, parameter :: nd=d+1, u1n=1e20, u3n=1e308",
+    "real, parameter :: u2r=1.0e20",
+    "real :: cd(nd), u1(u1n), u2(u2r), u3(u3n)",
+    "character(len=c) :: cx",
+    "real(kd) :: q",
+    "integer, parameter :: i72=7/2, in72=-7/2",
+    "integer, parameter :: ip=(7/2)*2, im=(5/2)*2.0",
+    "real :: d72(i72), dn72(in72), d68(ex), dp(ip)",
+    "real :: dm(im), dh(xhalf)",
+    "end",
+    "subroutine t(ak, bn, ix)",
+    "parameter (k = 7/2)",
+    "parameter (n = 1.0e2)",
+    "parameter (x = 1.5)",
+    "real ak(k), bn(n), ix(x)",
+    "end",
+])
+
+
+def _gh25424_blocks(tmp_path):
+    path = tmp_path / 't.f90'
+    path.write_text(_GH25424)
+    crackfortran.f90modulevars.clear()
+    crackfortran.f77modulename = ''
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return crackfortran.crackfortran([str(path)])
+    finally:
+        crackfortran.f77modulename = ''
+        crackfortran.f90modulevars.clear()
+
+
+@pytest.mark.parametrize("name, attr, expect", [
+    ("x", "dimension", ["100"]),
+    ("y", "dimension", ["10"]),
+    ("w", "dimension", ["4.0"]),
+    ("lo", "dimension", ["101"]),
+    ("e", "dimension", ["2"]),
+    ("b", "dimension", ["5"]),
+    ("a1", "dimension", ["1"]),
+    ("a8", "dimension", ["3"]),
+    ("rv", "dimension", ["range(0, 1)"]),
+    ("q", "kind", "8"),
+    ("hi", "dimension", ["4"]),
+    ("hm", "dimension", ["4"]),
+    ("hr", "dimension", ["4"]),
+    ("hn", "dimension", ["4"]),
+    ("pw", "dimension", ["16677181699666570"]),
+    ("cd", "dimension", ["1 + d"]),
+    ("cx", "len", "A"),
+    ("u1", "dimension", ["4"]),
+    ("u2", "dimension", ["4"]),
+    ("u3", "dimension", ["4"]),
+    ("d72", "dimension", ["3.5"]),
+    ("dn72", "dimension", ["-3.5"]),
+    ("d68", "dimension", ["34.0"]),
+    ("dp", "dimension", ["7.0"]),
+    ("dm", "dimension", ["4"]),
+    ("dh", "dimension", ["2.5"]),
+    ("ak", "dimension", ["4"]),
+    ("bn", "dimension", ["4"]),
+    ("ix", "dimension", ["4"]),
+])
+def test_gh25424(tmp_path, name, attr, expect):
+    blocks = _gh25424_blocks(tmp_path)
+    var = next(b['vars'][name] for b in blocks
+               if name in b.get('vars', {}))
+    if attr == "dimension":
+        assert var.get("dimension") == expect
+    elif attr == "len":
+        assert var.get("charselector", {}).get("*") == expect
+    else:
+        assert var.get("kindselector", {}).get("kind") == expect
