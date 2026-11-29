@@ -1,6 +1,10 @@
 ``f2py`` wraps fixed-form modules and interface callbacks
 ---------------------------------------------------------
-Fixed-form ``MODULE`` and ``INTERFACE`` open and close groups, so a
-module procedure is wrapped. An ``INTERFACE`` nested in a routine
-parses, and an interface body procedure that names a dummy argument
-becomes a callback.
+A fixed-form ``MODULE`` opens and closes a group when it starts the
+file or follows an ended ``PROGRAM``, external subprogram, ``MODULE``
+or ``BLOCK DATA``, so f2py wraps its module procedures. An
+``INTERFACE`` parses inside such a module, and inside a routine that
+starts the file or follows a complete program unit. When f2py wraps a
+routine, a dummy argument becomes a callback if an interface body in
+that routine takes its name. The rule does not apply to a dummy that
+f2py renames, such as ``len``.
