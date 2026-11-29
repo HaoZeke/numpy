@@ -720,6 +720,14 @@ def _f77open(blocks):
                for i in range(1, groupcounter + 1))
 
 
+def _f77live():
+    for i in range(1, groupcounter + 1):
+        block = groupcache.get(i, {})
+        if block.get('block') == 'program' and block.get('from') == 'fromsky':
+            return False
+    return _f77open(['subroutine', 'function', 'program'])
+
+
 def _f77skip(m):
     this, after = m.group('this').lower(), m.group('after')
     if this == 'module':
@@ -728,7 +736,8 @@ def _f77skip(m):
     inn = _f77open(['module'])
     if not (this == 'type' and inn and
             groupcache.get(groupcounter, {}).get('block') == 'module'):
-        return this.endswith('interface') and not inn or this == 'type'
+        return (this.endswith('interface') and not inn
+                and not _f77live() or this == 'type')
     name, flat = _resolvetypedefpattern(after)[0], after.lower()
     no_name = not name
     no_token = name and name.lower() not in re.findall(r'[a-z_$][\w$]*', flat)
@@ -2163,7 +2172,7 @@ def postcrack(block, args=None, tab=''):
                 j = -1
                 for b in block['body']:
                     j = j + 1
-                    if b['block'] == 'interface':
+                    if b['block'] in ('interface', 'abstract interface'):
                         i = -1
                         for bb in b['body']:
                             i = i + 1
@@ -3282,11 +3291,17 @@ def analyzeargs(block):
                     block['vars'][a] = {}
 
     for b in block['body']:
-        if b['name'] in args:
+        if b['name'] in args and b.get('block') not in (
+                'interface', 'abstract interface'):
             if 'externals' not in block:
                 block['externals'] = []
             if b['name'] not in block['externals']:
                 block['externals'].append(b['name'])
+        if b.get('block') in ('interface', 'abstract interface'):
+            for bb in b.get('body') or []:
+                name = bb.get('name')
+                if name in args and name not in block.get('externals', []):
+                    block.setdefault('externals', []).append(name)
     if 'result' in block and block['result'] not in block['vars']:
         block['vars'][block['result']] = {}
     return block

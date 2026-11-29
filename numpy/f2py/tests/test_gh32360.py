@@ -163,7 +163,47 @@ CASES = [([("main.f", MAIN), ("sub_c.f", SUB_C),
          "subroutine s", "m.s:") + ((("m", "t", "y"),),),
     *[_row(h + "|module m|end|subroutine t(a)|integer a|end", err=_PROG)
       + ((), (("subroutine", "t", "a"),))
-      for h in ("implicit none", "external foo", "common /c/ x")]]
+      for h in ("implicit none", "external foo", "common /c/ x")],
+    _row("subroutine run(f)|interface|subroutine f(x)|real x|"
+         "end subroutine|end interface|end@@run:f",
+         ("extern void F_FUNC(run,RUN)"
+          "(cb_f_in_run__user__routines_typedef);",)) + ((), (), (
+         "typedef void(*cb_f_in_run__user__routines_typedef)(float *);",)),
+    _row("function run(f)|interface|function f(x)|real x|f = x|"
+         "end function|end interface|run = 1.0|end@@run:f") + ((), (), (
+         "typedef float(*cb_f_in_run__user__routines_typedef)(float *);",
+         "extern void F_WRAPPEDFUNC(run,RUN)"
+         "(float*,cb_f_in_run__user__routines_typedef);")),
+    _row("subroutine run(f, g)|interface|subroutine f(x)|real x|"
+         "end subroutine|subroutine g(k)|integer k|end subroutine|"
+         "end interface|end@@run:f g",
+         ("extern void F_FUNC(run,RUN)"
+          "(cb_f_in_run__user__routines_typedef,"
+          "cb_g_in_run__user__routines_typedef);",)) + ((), (), (
+         "typedef void(*cb_f_in_run__user__routines_typedef)(float *);",
+         "typedef void(*cb_g_in_run__user__routines_typedef)(int *);")),
+    _row("subroutine run(f)|abstract interface|subroutine f(x)|real x|"
+         "end subroutine|end interface|end@@run:f",
+         ("extern void F_FUNC(run,RUN)"
+          "(cb_f_in_run__user__routines_typedef);",)) + ((), (), (
+         "typedef void(*cb_f_in_run__user__routines_typedef)(float *);",)),
+    *[_row(h + "|subroutine run(f)|interface|subroutine f(x)|real x|"
+           "end subroutine|end interface|end", err=_PROG)
+      + ((), (("subroutine", "run", "f"),))
+      for h in ("implicit none", "external foo", "common /c/ x")],
+    _row("implicit none|interface|subroutine e(x)|end|end interface|"
+         "subroutine t(a)|integer a|end", err=_PROG)
+    + ((), (("subroutine", "t", "a"), ("subroutine", "e", None)), (),
+       (("subroutine", "t"),)),
+    _row("subroutine run(f)|interface f|subroutine g(x)|real x|end|"
+        "end interface|end@@run:f", ("extern void F_FUNC(run,RUN)(float*);",)),
+    _row("subroutine run(n)|integer n|interface n|subroutine g|end|"
+         "end interface|end@@run:n", ("extern void F_FUNC(run,RUN)(int*);",)),
+    _row("subroutine run(f)|abstract interface f|subroutine g(x)|real x|end|"
+        "end interface|end@@run:f", ("extern void F_FUNC(run,RUN)(float*);",)),
+    _row("implicit none|end|subroutine run(f)|interface|subroutine f(x)|"
+         "real x|end subroutine|end interface|end", err=_PROG) + ((), (), (
+         "typedef void(*cb_f_in_run__user__routines_typedef)(float *);",))]
 def _lines(path, needle):
     raw = path.read_text().splitlines() if path.exists() else []
     return [ln.strip() for ln in raw if ln.strip().startswith(needle)]
@@ -204,11 +244,23 @@ def _ok(b):
     rs = [x.get("name") for x in body if (x.get("block") or "")[:1] in "fs"]
     return len(rs) == len(set(rs)) and all(_ok(x) for x in body)
 @pytest.mark.parametrize(
-    "files,routines,use,ffunc,err,kinds,holds",
-    [c + ((),) * (7 - len(c)) for c in CASES])
+    "files,routines,use,ffunc,err,kinds,holds,cbs,roots",
+    [c + ((),) * (9 - len(c)) for c in CASES])
 def test_gh32360(tmp_path, files, routines, use, ffunc, err, kinds,
-                 holds):
+                 holds, cbs, roots):
     assert _scan(tmp_path, files) == (routines, use, ffunc, err)
+    if cbs and err == _PROG:
+        crackfortran.reset_global_f2py_vars()
+        crackfortran.verbose, crackfortran.f77modulename = 0, "demo"
+        post = crackfortran.crackfortran([str(tmp_path / n) for n, _ in files])
+        mods = [b for b in post if b.get("block") == "python module"]
+        for b in mods:
+            b.update(coutput=b["name"]+"module.c", gil_used="Py_MOD_GIL_USED")
+        f2py2e.buildmodules(mods)
+    c_lines = [ln.split("/*")[0] for ln in _lines(tmp_path/"demomodule.c", "")]
+    assert all(n in c_lines for n in cbs)
+    for ln in c_lines:
+        assert len(ln.split("#")) < 3 or not ln.split("#")[1].isidentifier()
     crackfortran.reset_global_f2py_vars()
     crackfortran.verbose = 0
     got = crackfortran.crackfortran([str(tmp_path / n) for n, _ in files])
@@ -237,3 +289,7 @@ def test_gh32360(tmp_path, files, routines, use, ffunc, err, kinds,
             hit = [b for b in flat if b.get("block") == kind
                    and b.get("name") == name]
             assert hit and (var is None or var in (hit[0].get("vars") or {}))
+        progs = [c for p in flat if p.get("block") == "program"
+                 for c in _flat(p.get("body") or [])]
+        assert not any(c.get("block") == k and c.get("name") == n
+                       for k, n in roots for c in progs)
