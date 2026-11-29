@@ -1,0 +1,6 @@
+``f2py`` wraps fixed-form modules and interface callbacks
+---------------------------------------------------------
+Fixed-form ``MODULE`` and ``INTERFACE`` open and close groups, so a
+module procedure is wrapped. An ``INTERFACE`` nested in a routine
+parses, and an interface body procedure that names a dummy argument
+becomes a callback.
