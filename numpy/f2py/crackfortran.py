@@ -597,8 +597,11 @@ subroutinepattern = re.compile(beforethisafter % (
 # modulepattern=re.compile(beforethisafter%('[a-z\s]*?','module','module','.*'),re.I),'begin'
 #
 groupbegins77 = r'program|block\s*data'
+_b77 = (groupbegins77 + r'|module(?!\s*(?:procedure|subroutine|function)\b)'
+        r'(?=\s+[a-z_$][\w$]*\s*\Z)|(abstract|)\s*interface'
+        r'(?=\s*(?:[a-z_][\w$]*\s*(?:\([^)]*\))?)?\s*\Z)|type(?!\s*\()')
 beginpattern77 = re.compile(
-    beforethisafter % ('', groupbegins77, groupbegins77, '.*'), re.I), 'begin'
+    beforethisafter % ('', _b77, _b77, '.*'), re.I), 'begin'
 groupbegins90 = groupbegins77 + \
     r'|module(?!\s*procedure)|python\s*module|(abstract|)\s*interface|'\
     r'type(?!\s*\()'
@@ -712,6 +715,30 @@ crackline_re_1 = re.compile(r'\s*(?P<result>\b[a-z]+\w*\b)\s*=.*', re.I)
 crackline_bind_1 = re.compile(r'\s*(?P<bind>\b[a-z]+\w*\b)\s*=.*', re.I)
 crackline_bindlang = re.compile(r'\s*bind\(\s*(?P<lang>[^,]+)\s*,\s*name\s*=\s*"(?P<lang_name>[^"]+)"\s*\)', re.I)
 
+def _f77open(blocks):
+    return any(groupcache.get(i, {}).get('block') in blocks
+               for i in range(1, groupcounter + 1))
+
+
+def _f77skip(m):
+    this, after = m.group('this').lower(), m.group('after')
+    if this == 'module':
+        return _f77open(['program', 'subroutine', 'function',
+                         'block data', 'module'])
+    inn = _f77open(['module'])
+    if not (this == 'type' and inn and
+            groupcache.get(groupcounter, {}).get('block') == 'module'):
+        return this.endswith('interface') and not inn or this == 'type'
+    name, flat = _resolvetypedefpattern(after)[0], after.lower()
+    no_name = not name
+    no_token = name and name.lower() not in re.findall(r'[a-z_$][\w$]*', flat)
+    while re.search(r'\([^()]*\)', flat):
+        flat = re.sub(r'\([^()]*\)', '', flat)
+    bad_is = name and '::' not in flat and name.lower() == 'is'
+    bad_comma = '::' not in flat and ',' in flat
+    return no_name or bad_is or bad_comma or no_token
+
+
 def crackline(line, reset=0):
     """
     reset=-1  --- initialize
@@ -736,6 +763,12 @@ def crackline(line, reset=0):
             line, semicolon_line = split_by_unquoted(semicolon_line[1:], ";")
         crackline(line, reset)
         return
+    if reset == 0 and strictf77 and re.match(
+            r'\s*end\s*type(\s*[a-z_$][\w$]*)?\s*\Z', line, re.I):
+        if groupcache.get(groupcounter, {}).get('block') == 'type':
+            line = 'end'
+        elif _f77open(['module']):
+            return
     if reset < 0:
         groupcounter = 0
         groupname = {groupcounter: ''}
@@ -789,6 +822,8 @@ def crackline(line, reset=0):
                 moduleprocedurepattern
                 ]:
         m = pat[0].match(line)
+        if m and pat[1] == 'begin' and strictf77 and _f77skip(m):
+            continue
         if m:
             break
         flag = flag + 1
@@ -970,6 +1005,14 @@ def _is_intent_callback(vdecl):
 
 def _resolvetypedefpattern(line):
     line = ''.join(line.split())  # removes whitespace
+    if '::' in line or any(c in line for c in "='\""):
+        pre, sep, rest = line.partition('::')
+        pre = pre[1:] if pre.startswith(',') else pre
+        m = re.match(r'([a-z$_][\w$]*)(?:\(([\w,]*)\))?\Z', rest, re.I)
+        if not sep or not m or line.startswith(',::'):
+            return None, [], None
+        attrs = [a.lower() for a in pre.split(',')] if pre else []
+        return m.group(1), attrs, m.group(2)
     m1 = typedefpattern.match(line)
     print(line, m1)
     if m1:
