@@ -1078,6 +1078,7 @@ def analyzeline(m, case, line):
                 name = ''
             if block not in ['interface', 'block data', 'abstract interface']:
                 outmess('analyzeline: No name/args pattern found for line.\n')
+        source_name = name
 
         previous_context = (block, name, groupcounter)
         if args:
@@ -1100,7 +1101,11 @@ def analyzeline(m, case, line):
             if 'args' not in groupcache[groupcounter]:
                 return
             if name not in groupcache[groupcounter]['args']:
-                return
+                # A reserved dummy is stored under its renamed spelling.
+                renamed_arg = rmbadname1(name)
+                if renamed_arg not in groupcache[groupcounter]['args']:
+                    return
+                name = renamed_arg
             for it in grouplist[groupcounter]:
                 if it['name'] == name:
                     return
@@ -1205,8 +1210,13 @@ def analyzeline(m, case, line):
                         groupcache[groupcounter]['vars'][name] = appenddecl(
                             groupcache[groupcounter]['vars'][name], groupcache[groupcounter]['vars'][result])
             # if groupcounter>1: # name is interfaced
+            renamed = groupcache[groupcounter]['name']
+            if renamed != source_name and source_name and not bindcline:
+                groupcache[groupcounter].setdefault(
+                    'f2pyenhancements', {}).setdefault('fortranname', source_name)
             try:
-                groupcache[groupcounter - 2]['interfaced'].append(name)
+                groupcache[groupcounter - 2]['interfaced'].append(
+                    source_name if bindcline else renamed)
             except Exception:
                 pass
         if block == 'function':
@@ -3435,6 +3445,20 @@ def crack2fortrangen(block, tab='\n', as_interface=False):
     elif as_interface and blocktype == 'function' and name in blockvars:
         if name not in argsl:
             argsl.append(name)
+    if as_interface and blocktype == 'function':
+        fname = getfortranname(block)
+        if (fname and fname != name and 'result' not in block
+                and name in argsl):
+            # The result variable is the Fortran name, outside the dummy list.
+            argsl = [fname if a == name else a for a in argsl]
+            if ('typespec' not in blockvars.get(fname, {})
+                    and 'typespec' in blockvars.get(name, {})):
+                blockvars = dict(blockvars)
+                blockvars[fname] = appenddecl(
+                    dict(blockvars.get(fname, {})), blockvars[name], force=0)
+        if fname and fname != name:
+            name = fname
+            f2pyenhancements = ''
     body = crack2fortrangen(block['body'], tab + tabchar, as_interface=as_interface)
     vars = vars2fortran(
         block, blockvars, argsl, tab + tabchar, as_interface=as_interface)
