@@ -1,5 +1,6 @@
 import pytest
 from numpy.f2py import crackfortran, f2py2e, rules
+from . import util
 def _side(name, fn, inc):
     return (f"      MODULE {name}\n      IMPLICIT NONE\n      CONTAINS\n\n    "
             f"  PURE REAL FUNCTION {fn}(INVAR)\n            REAL, INTENT(IN) :"
@@ -293,3 +294,25 @@ def test_gh32360(tmp_path, files, routines, use, ffunc, err, kinds,
                  for c in _flat(p.get("body") or [])]
         assert not any(c.get("block") == k and c.get("name") == n
                        for k, n in roots for c in progs)
+
+
+@pytest.mark.slow
+class TestFixedFormModule(util.F2PyTest):
+    sources = [util.getpath("tests", "src", "crackfortran", "gh32360_mod.f")]
+
+    def test_addone(self):
+        assert self.module.side_a_mod.addone(1.0) == 2.0
+
+
+@pytest.mark.slow
+class TestFixedFormCallback(util.F2PyTest):
+    sources = [util.getpath("tests", "src", "crackfortran", "gh32360_iface.f")]
+
+    def test_run_calls_back(self):
+        seen = []
+
+        def f(x):
+            seen.append(float(x))
+
+        self.module.run(f)
+        assert seen == [1.0]
